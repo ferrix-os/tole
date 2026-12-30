@@ -402,9 +402,13 @@ impl Window {
             Some(at) => {
                 // The page is the window's whole frame.
                 options.resize_edges = false;
-                let (web, client) =
-                    crate::web::Web::open(&at, &options.title, options.size, options.background)
-                        .map_err(|error| Error::NoDisplay(error.to_string()))?;
+                let (web, client) = crate::web::Web::open(
+                    &at,
+                    (&options.title, &options.app_id),
+                    options.size,
+                    options.background,
+                )
+                .map_err(|error| Error::NoDisplay(error.to_string()))?;
                 (Some(web), client)
             }
             None => (None, Client::connect()?),
@@ -534,6 +538,9 @@ impl Window {
     /// The connection failed.
     pub fn refresh(&mut self, ui: &mut Ui) -> Result<(), Error> {
         ui.update();
+        if let Some(web) = self.web.as_mut() {
+            web.files(ui);
+        }
         if ui.take_changed() {
             self.pending = true;
         }
@@ -620,7 +627,8 @@ impl Window {
         events.append(&mut self.deferred);
         events.extend(self.client.dispatch(timeout)?);
         if let Some(web) = self.web.as_mut() {
-            events.extend(web.events(&mut self.client));
+            ui.host_files(true);
+            events.extend(web.events(&mut self.client, ui));
             if ui.scale() != self.scale as f32 {
                 ui.set_scale(self.scale as f32);
             }
@@ -712,6 +720,9 @@ impl Window {
             });
         }
         ui.update();
+        if let Some(web) = self.web.as_mut() {
+            web.files(ui);
+        }
         if ui.take_changed() {
             self.pending = true;
         }

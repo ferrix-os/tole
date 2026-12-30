@@ -167,6 +167,10 @@ pub struct Ui {
     globals: std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any>>,
     /// The pictures `Image` items drew, at the size they drew them.
     pub(crate) pictures: crate::image::Pictures,
+    /// Whether whoever shows the window answers `FileChooser`s.
+    pub(crate) files_hosted: Prop<bool>,
+    /// The `FileChooser`s made, the newest last.
+    pub(crate) choosers: Vec<ItemId>,
 }
 
 /// Work done when the `Ui` updates, rather than when a property is read:
@@ -217,8 +221,17 @@ impl Ui {
             exclusives: Vec::new(),
             globals: std::collections::HashMap::new(),
             pictures: crate::image::Pictures::default(),
+            files_hosted: Prop {
+                id: PropId {
+                    index: 0,
+                    generation: 0,
+                },
+                marker: PhantomData,
+            },
+            choosers: Vec::new(),
         };
         ui.scale = ui.prop(1.0_f32);
+        ui.files_hosted = ui.prop(false);
         ui
     }
 

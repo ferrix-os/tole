@@ -4,6 +4,7 @@
 //! Each is `Copy`, so a binding closure captures the handles it reads by
 //! value.
 
+use crate::chooser::FileChooserProps;
 use crate::item::{
     CanvasProps, FileInfoProps, FolderProps, ImageProps, PopupProps, ShapeProps, SplitProps,
 };
@@ -132,6 +133,10 @@ handle!(
 handle!(
     /// A `FileInfo`.
     FileInfo, FileInfo, FileInfoProps, file_info
+);
+handle!(
+    /// A `FileChooser`.
+    FileChooser, FileChooser, FileChooserProps, file_chooser
 );
 handle!(
     /// An `Image`.

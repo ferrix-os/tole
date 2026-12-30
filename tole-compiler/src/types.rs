@@ -201,6 +201,8 @@ pub(crate) enum Kind {
     FolderListModel,
     /// `FileInfo`.
     FileInfo,
+    /// `FileChooser`.
+    FileChooser,
     /// `Image`.
     Image,
     /// `Canvas`.
@@ -234,6 +236,7 @@ impl Kind {
             "SplitView" => Kind::SplitView,
             "FolderListModel" => Kind::FolderListModel,
             "FileInfo" => Kind::FileInfo,
+            "FileChooser" => Kind::FileChooser,
             "Image" => Kind::Image,
             "Canvas" => Kind::Canvas,
             "Shape" => Kind::Shape,
@@ -266,6 +269,7 @@ impl Kind {
             Kind::SplitViewVertical => "::tole::handles::SplitViewVertical",
             Kind::FolderListModel => "::tole::handles::FolderListModel",
             Kind::FileInfo => "::tole::handles::FileInfo",
+            Kind::FileChooser => "::tole::handles::FileChooser",
             Kind::Image => "::tole::handles::Image",
             Kind::Canvas => "::tole::handles::Canvas",
             Kind::Shape => "::tole::handles::Shape",
@@ -393,6 +397,15 @@ impl Kind {
                 "refusal" => Some((".props.refusal", Ty::Str)),
                 _ => None,
             },
+            (Kind::FileChooser, [name]) => match *name {
+                "active" => Some((".props.active", Ty::Bool)),
+                "title" => Some((".props.title", Ty::Str)),
+                "accept" => Some((".props.accept", Ty::Str)),
+                "saving" => Some((".props.saving", Ty::Bool)),
+                "saveName" => Some((".props.save_name", Ty::Str)),
+                "hosted" => Some((".props.hosted", Ty::Bool)),
+                _ => None,
+            },
             (Kind::Image, [name]) => match *name {
                 "source" => Some((".props.source", Ty::Str)),
                 "fillMode" => Some((".props.fill_mode", Ty::Int)),
@@ -433,6 +446,8 @@ impl Kind {
             (Kind::MouseArea, "wheel") => Some((".props.wheel", &[("delta", Ty::Real)])),
             (Kind::MouseArea, "doubleClicked") => Some((".props.double_clicked", &[])),
             (Kind::MouseArea, "positionChanged") => Some((".props.position_changed", &[])),
+            (Kind::FileChooser, "chosen") => Some((".props.chosen", &[("path", Ty::Str)])),
+            (Kind::FileChooser, "cancelled") => Some((".props.cancelled", &[])),
             (Kind::TextInput | Kind::TextEdit, "accepted") => Some((".props.accepted", &[])),
             (Kind::TextInput | Kind::TextEdit, "textEdited") => Some((".props.text_edited", &[])),
             _ => None,

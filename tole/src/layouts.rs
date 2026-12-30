@@ -156,6 +156,7 @@ impl Ui {
                             | Kind::Popup(_)
                             | Kind::FolderListModel(_)
                             | Kind::FileInfo(_)
+                            | Kind::FileChooser(_)
                     )
                 )
             })

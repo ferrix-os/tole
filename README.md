@@ -868,6 +868,10 @@ It is built in markup on three things a file manager uses too:
 * **`FileInfo`**: one file as a preview shows it -- its `entry`, its
   `location`, the `text` shown of it (never a private key's contents),
   and the `refusal` for an `accept` pattern that does not take it.
+* **`FileChooser`**: asks whoever shows the window for a file while
+  `active`, where they have a chooser of their own (`hosted`): a page in a
+  browser does, a desktop does not. `chosen(path)`, `cancelled()`.
+  `FileDialog` has one.
 * **`Image`**: a PNG, JPEG or SVG file drawn (`compositor-image`'s
   decoders), `Image.Stretch`, `PreserveAspectFit` or
   `PreserveAspectCrop`, decoded once at the pixels it covers and kept.
@@ -1036,7 +1040,9 @@ there: words as text in the program's fonts, boxes as elements, paths as
 SVG, and the pointer, the keys and the clipboard sent back. `8080` is
 this machine only; `ADDRESS:PORT` listens elsewhere, and belongs behind a
 server that speaks TLS. `TOLE_WEB_KEY` sets the key. Whoever has it uses
-the program as whoever started it.
+the program as whoever started it. A `FileDialog` is the
+browser's own there: the file chosen is sent to the program, and one the
+program saves is a download.
 
 Only what changed is drawn again: a frame is kept between draws, each
 item's drawing is compared with the last frame's, and the damaged parts

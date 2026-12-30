@@ -15,6 +15,7 @@
 //! [`Ui::anchor`].
 
 mod anim;
+mod chooser;
 mod cpu;
 mod damage;
 mod exclusive;
@@ -49,6 +50,7 @@ mod web;
 pub mod window;
 
 pub use anim::{Animate, Easing, StateValue, Step, Transition, Tween, When};
+pub use chooser::{FileChooserProps, FileRequest};
 pub use cpu::CpuRenderer;
 pub use files::{FileKind, Pattern, Search, fix_home_and_clock, search_mode};
 pub use focus::{KeyEvent, Nav};

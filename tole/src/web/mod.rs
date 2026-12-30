@@ -20,6 +20,7 @@
 //! this machine it belongs behind a server that speaks TLS.
 
 mod display;
+mod files;
 mod http;
 mod scene;
 
@@ -75,6 +76,11 @@ pub(crate) enum Input {
     Pasted,
     /// The window's title.
     Title(String),
+    /// The file asked for by this number is here.
+    File(u64, std::path::PathBuf),
+    /// The program wrote the file it saves for this viewer: its number and
+    /// its name.
+    Saved(u64, u64, String),
 }
 
 /// What the threads share.
@@ -96,6 +102,12 @@ pub(crate) struct Shared {
     pub(crate) viewers: AtomicU64,
     /// How many connections are open.
     pub(crate) open: AtomicUsize,
+    /// The file asked for now.
+    asking: Mutex<Option<files::Asking>>,
+    /// The files saved, for viewers to fetch.
+    saved: Mutex<HashMap<u64, files::Saved>>,
+    /// Where files are put.
+    places: files::Places,
 }
 
 impl std::fmt::Debug for Shared {
@@ -126,6 +138,23 @@ impl Shared {
         }
         true
     }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.places.saved);
+    }
+}
+
+/// A file the program asks for.
+#[derive(Debug)]
+struct Asked {
+    /// Which question it is.
+    number: u64,
+    /// What asks.
+    request: crate::FileRequest,
+    /// Whose browser is asked; 0 for nobody's yet.
+    viewer: u64,
 }
 
 /// Someone looking at the page.
@@ -184,6 +213,10 @@ pub(crate) struct Web {
     /// Who did something last: the window has their size, and what the
     /// program copies is theirs.
     acting: u64,
+    /// The file the program asks for.
+    asked: Option<Asked>,
+    /// How many it has asked for.
+    questions: u64,
 }
 
 /// What `TOLE_WEB` asks for, if it asks for anything.
@@ -191,8 +224,8 @@ pub(crate) fn asked() -> Option<String> {
     std::env::var("TOLE_WEB").ok().filter(|at| !at.is_empty())
 }
 
-/// A key nobody can guess.
-fn random_key() -> std::io::Result<String> {
+/// A word nobody can guess.
+fn random_word() -> std::io::Result<String> {
     use std::io::Read as _;
     let mut bytes = [0_u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -211,7 +244,7 @@ impl Web {
     /// The address is taken, or is not one.
     pub(crate) fn open(
         at: &str,
-        title: &str,
+        (title, app_id): (&str, &str),
         size: (u32, u32),
         background: Color,
     ) -> std::io::Result<(Self, Client)> {
@@ -226,7 +259,7 @@ impl Web {
         let address = listener.local_addr()?;
         let key = match std::env::var("TOLE_WEB_KEY") {
             Ok(key) if !key.is_empty() => key,
-            _ => random_key()?,
+            _ => random_word()?,
         };
         let shared = Arc::new(Shared {
             key,
@@ -237,6 +270,9 @@ impl Web {
             pictures: Mutex::default(),
             viewers: AtomicU64::new(0),
             open: AtomicUsize::new(0),
+            asking: Mutex::default(),
+            saved: Mutex::default(),
+            places: files::Places::of(app_id, &random_word()?),
         });
         let (stream, display) = display::Display::start(size, Arc::clone(&shared))?;
         let mut client = Client::over(stream).map_err(std::io::Error::other)?;
@@ -274,6 +310,8 @@ impl Web {
                 pointer: (0.0, 0.0),
                 modifiers: Modifiers::from_mask(0),
                 acting: 0,
+                asked: None,
+                questions: 0,
             },
             client,
         ))
@@ -308,7 +346,7 @@ impl Web {
     /// What the viewers did, as the desktop would have said it. `client`
     /// is asked for what it has first where the order between the two
     /// matters.
-    pub(crate) fn events(&mut self, client: &mut Client) -> Vec<Event> {
+    pub(crate) fn events(&mut self, client: &mut Client, ui: &mut Ui) -> Vec<Event> {
         let inbox = std::mem::take(&mut *lock(&self.shared.inbox));
         let mut out = Vec::new();
         for input in inbox {
@@ -331,15 +369,35 @@ impl Web {
                     });
                 }
                 Input::Left(id) => self.left(id, &mut out),
-                Input::Said(id, said) => self.said(id, &said, &mut out),
+                Input::Said(id, said) => match said.strip_prefix("c ") {
+                    // They chose no file.
+                    Some(number) => {
+                        if let Some(asked) = self.asked.take_if(|asked| {
+                            asked.viewer == id && number.parse() == Ok(asked.number)
+                        }) {
+                            *lock(&self.shared.asking) = None;
+                            ui.file_cancelled(asked.request.item);
+                        }
+                    }
+                    None => self.said(id, &said, &mut out),
+                },
+                Input::File(number, path) => {
+                    if let Some(asked) = self.asked.take_if(|asked| asked.number == number) {
+                        *lock(&self.shared.asking) = None;
+                        ui.file_chosen(asked.request.item, &path.to_string_lossy());
+                    }
+                }
+                Input::Saved(viewer, number, name) => {
+                    let mut message = format!("{{\"save\":\"{number:016x}\",\"name\":");
+                    scene::json(&name, &mut message);
+                    message.push('}');
+                    self.tell(viewer, message);
+                }
                 Input::Copied(text) => {
                     let mut message = "{\"copy\":".to_owned();
                     scene::json(&text, &mut message);
                     message.push('}');
-                    let acting = self.acting;
-                    if let Some(viewer) = self.viewers.iter().find(|v| v.id == acting) {
-                        let _ = viewer.to.try_send(Out::Text(message));
-                    }
+                    self.tell(self.acting, message);
                 }
                 Input::Pasted => {
                     // The offer is on its way: heard before the key that
@@ -356,6 +414,66 @@ impl Web {
             }
         }
         out
+    }
+
+    /// Send `id` a message, if they are there.
+    fn tell(&self, id: u64, message: String) {
+        if let Some(viewer) = self.viewers.iter().find(|viewer| viewer.id == id) {
+            let _ = viewer.to.try_send(Out::Text(message));
+        }
+    }
+
+    /// Ask a viewer for the file `ui` asks for, once.
+    pub(crate) fn files(&mut self, ui: &mut Ui) {
+        let request = ui.file_request();
+        let item = |request: &crate::FileRequest| request.item;
+        if self.asked.as_ref().map(|asked| item(&asked.request)) != request.as_ref().map(item) {
+            // It no longer asks for the last one: the program closed it.
+            if let Some(old) = self.asked.take() {
+                self.tell(old.viewer, "{\"file\":0}".to_owned());
+            }
+            self.questions += 1;
+            *lock(&self.shared.asking) = request.as_ref().map(|request| files::Asking {
+                number: self.questions,
+                accept: request.accept.to_string(),
+            });
+            self.asked = request.map(|request| Asked {
+                number: self.questions,
+                request,
+                viewer: 0,
+            });
+        }
+        let there = |id: u64| self.viewers.iter().any(|viewer| viewer.id == id);
+        let Some(asked) = self.asked.as_ref().filter(|asked| !there(asked.viewer)) else {
+            return;
+        };
+        let (number, request) = (asked.number, asked.request.clone());
+        let Some(viewer) = (if there(self.acting) {
+            Some(self.acting)
+        } else {
+            self.viewers.first().map(|viewer| viewer.id)
+        }) else {
+            return;
+        };
+        if request.saving {
+            // Where it goes is the browser's to ask, once there is a file.
+            self.asked = None;
+            *lock(&self.shared.asking) = None;
+            match files::save(&self.shared, viewer, &request.save_name) {
+                Ok(path) => ui.file_chosen(request.item, &path.to_string_lossy()),
+                Err(_) => ui.file_cancelled(request.item),
+            }
+            return;
+        }
+        if let Some(asked) = self.asked.as_mut() {
+            asked.viewer = viewer;
+        }
+        let mut message = format!("{{\"file\":{number},\"title\":");
+        scene::json(&request.title, &mut message);
+        message.push_str(",\"accept\":");
+        scene::json(&files::browser_accept(&request.accept), &mut message);
+        message.push('}');
+        self.tell(viewer, message);
     }
 
     /// `id` is gone.

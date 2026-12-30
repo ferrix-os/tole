@@ -21,3 +21,13 @@ body { text-rendering: geometricPrecision; font-synthesis: none; }
 #lost[hidden] { display: none; }
 .probe { position: absolute; top: 0; visibility: hidden; line-height: normal; white-space: pre; }
 .probe i { display: inline-block; width: 0; height: 0; }
+#file {
+  width: min(26rem, 80vw); padding: 20px; border: 1px solid #8886; border-radius: 14px;
+  color-scheme: light dark; background: Canvas; color: CanvasText;
+  font: 14px system-ui, sans-serif;
+}
+#file::backdrop { background: #0006; }
+#file h1 { margin: 0; font-size: 17px; font-weight: 600; }
+#file p { min-height: 1.4em; margin: 10px 0 16px; opacity: 0.8; overflow-wrap: anywhere; }
+#file div { display: flex; justify-content: flex-end; gap: 10px; }
+#file button { font: inherit; padding: 7px 14px; }

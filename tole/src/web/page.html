@@ -11,6 +11,11 @@
 <body>
 <div id="window"></div>
 <textarea id="keys" aria-label="Keyboard" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<dialog id="file" aria-labelledby="asked">
+<h1 id="asked"></h1>
+<p id="why" role="status"></p>
+<div><button id="none" type="button">Cancel</button><button id="pick" type="button">Choose a file…</button></div>
+</dialog>
 <div id="lost" role="status" hidden>The program is not answering. Trying again…</div>
 </body>
 </html>

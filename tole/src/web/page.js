@@ -124,6 +124,8 @@ const faces = (list) => Promise.all(list.map(async ([index, file, name, weight])
 
 const show = async (said) => {
   if (said.copy !== undefined) return copy(said.copy);
+  if (said.file !== undefined) return ask(said);
+  if (said.save !== undefined) return fetched(said);
   if (said.f.length) await faces(said.f);
   if (said.b) document.documentElement.style.background = view.style.background = said.b;
   document.title = said.t;
@@ -146,6 +148,7 @@ const open = () => {
     lost.hidden = true;
     nodes = new Map();
     view.replaceChildren();
+    ask({ file: 0 });
     resize();
     if (document.hasFocus()) say('f 1');
   };
@@ -288,6 +291,71 @@ const copy = async (text) => {
 };
 addEventListener('focus', () => { keys.focus({ preventScroll: true }); say('f 1'); });
 addEventListener('blur', () => say('f 0'));
+
+// Files. The program asks for one of the viewer's, whose own chooser is
+// the browser's; what is chosen is sent.
+const card = document.getElementById('file');
+const why = document.getElementById('why');
+const pick = document.getElementById('pick');
+let asked = null;
+
+const ask = ({ file, title, accept }) => {
+  if (!file) {
+    asked = null;
+    card.close();
+    return;
+  }
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = accept;
+  asked = { number: file, input };
+  const mine = asked;
+  input.addEventListener('cancel', () => { if (asked === mine && !why.textContent) none(); });
+  input.addEventListener('change', () => { if (input.files[0]) send(mine, input.files[0]); });
+  document.getElementById('asked').textContent = title;
+  why.textContent = '';
+  pick.disabled = false;
+  if (!card.open) card.showModal();
+  pick.focus();
+  // At once where the browser allows it, which it does for a moment after
+  // a click; else the button is the click.
+  if (navigator.userActivation && navigator.userActivation.isActive) input.click();
+};
+const none = () => {
+  if (asked) say('c ' + asked.number);
+  asked = null;
+  card.close();
+};
+const send = async (mine, file) => {
+  why.textContent = `Sending ${file.name}…`;
+  pick.disabled = true;
+  let answer = 'The program is not answering.';
+  try {
+    const to = `file?n=${mine.number}&name=${encodeURIComponent(file.name)}`;
+    const got = await fetch(to, { method: 'POST', body: file });
+    answer = got.ok ? '' : await got.text() || got.statusText;
+  } catch { /* As it says. */ }
+  if (asked !== mine) return;
+  if (!answer) {
+    asked = null;
+    card.close();
+    return;
+  }
+  why.textContent = answer;
+  pick.disabled = false;
+  mine.input.value = '';
+};
+pick.addEventListener('click', () => { if (asked) asked.input.click(); });
+document.getElementById('none').addEventListener('click', none);
+card.addEventListener('cancel', (e) => { e.preventDefault(); none(); });
+card.addEventListener('close', () => keys.focus({ preventScroll: true }));
+
+const fetched = ({ save, name }) => {
+  const link = document.createElement('a');
+  link.href = 'saved/' + save;
+  link.download = name;
+  link.click();
+};
 
 reset();
 keys.focus({ preventScroll: true });

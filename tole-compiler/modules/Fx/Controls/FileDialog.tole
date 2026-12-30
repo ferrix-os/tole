@@ -16,6 +16,11 @@
 // shown dimmed (under "All files") and cannot be chosen, and the line at
 // its foot says why.
 //
+// Where whoever shows the window has a chooser of their own -- a page in
+// a browser, whose viewer's files are not this machine's -- theirs is
+// used and this one is not drawn (`FileChooser`); the program is told the
+// same way.
+//
 // It is a composition of the file controls a file manager uses too:
 // `ViewSwitch`, `UpButton`, `Breadcrumbs`, `SearchField`, `PlacesList`,
 // `FileListRow` and `FileTile`, `PatternHelp`, `FilePreview`,
@@ -104,6 +109,19 @@ component FileDialog : Popup {
     Keys.onUpPressed: {
         entries.currentIndex = max(entries.currentIndex - 1, min(0, entries.count - 1))
         if (entries.currentIndex * dialog.rowHeight < list.contentY) list.contentY = max(entries.currentIndex, 0) * dialog.rowHeight
+    }
+
+    // Hidden, and still taking every press, while the other one is up.
+    opacity: theirs.hosted ? 0 : 1
+    FileChooser {
+        id: theirs
+        active: dialog.visible
+        title: dialog.title
+        accept: dialog.acceptedTypes
+        saving: dialog.saving
+        saveName: nameField.text
+        onChosen: { dialog.accepted(path); dialog.close() }
+        onCancelled: { dialog.rejected(); dialog.close() }
     }
 
     FolderListModel {

@@ -407,6 +407,9 @@ pub enum Kind {
     FolderListModel(FolderProps),
     /// A `FileInfo`: draws nothing, tells about one file.
     FileInfo(FileInfoProps),
+    /// A `FileChooser`: draws nothing, asks whoever shows the window for a
+    /// file.
+    FileChooser(crate::chooser::FileChooserProps),
     /// An `Image`: a picture file, drawn.
     Image(ImageProps),
     /// A `Canvas`: painted by a Rust function.
@@ -497,6 +500,8 @@ pub enum KindName {
     FolderListModel,
     /// [`Kind::FileInfo`].
     FileInfo,
+    /// [`Kind::FileChooser`].
+    FileChooser,
     /// [`Kind::Image`].
     Image,
     /// [`Kind::Canvas`].
@@ -677,6 +682,7 @@ impl Ui {
             }),
             KindName::FolderListModel => Kind::FolderListModel(self.folder_props()),
             KindName::FileInfo => Kind::FileInfo(self.file_info_props()),
+            KindName::FileChooser => Kind::FileChooser(self.file_chooser_props()),
             KindName::Image => Kind::Image(self.image_props()),
             KindName::Canvas => Kind::Canvas(CanvasProps {
                 painter: self.prop(crate::shape::CanvasPainter::default()),
@@ -775,6 +781,9 @@ impl Ui {
             text_scroll: 0.0,
         };
         let id = self.place(data);
+        if matches!(kind, Kind::FileChooser(_)) {
+            self.choosers.push(id);
+        }
         match parent {
             Some(parent) => {
                 if let Some(item) = self.item_mut(parent) {
@@ -840,6 +849,10 @@ impl Ui {
                 for prop in layout.props() {
                     self.free(prop);
                 }
+            }
+            if let Kind::FileChooser(chooser) = data.kind {
+                self.free_signal(chooser.chosen);
+                self.free_signal(chooser.cancelled);
             }
             if let Kind::MouseArea(m) = data.kind {
                 for signal in [
@@ -1242,6 +1255,14 @@ fn props_of(data: &ItemData) -> Vec<crate::ui::PropId> {
             p.location.id,
             p.text.id,
             p.refusal.id,
+        ]),
+        Kind::FileChooser(p) => ids.extend([
+            p.active.id,
+            p.title.id,
+            p.accept.id,
+            p.saving.id,
+            p.save_name.id,
+            p.hosted.id,
         ]),
         Kind::Image(p) => ids.extend([p.source.id, p.fill_mode.id, p.status.id]),
         Kind::TextInput(p) => ids.extend([

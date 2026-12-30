@@ -4,6 +4,7 @@
 //! window for a handful of people, not a web server.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
-use super::{Input, Out, Shared, lock};
+use super::{Input, Out, Shared, files, lock};
 
 /// The most connections at once.
 const OPEN_MAX: usize = 128;
@@ -62,6 +63,8 @@ pub(super) fn serve(listener: TcpListener, shared: Arc<Shared>) {
 
 /// A request's head.
 struct Request {
+    /// Whether it is a `POST`, which only a file is.
+    post: bool,
     /// The path, without its query.
     path: String,
     /// The query.
@@ -90,15 +93,17 @@ fn request(stream: &mut TcpStream) -> std::io::Result<Option<Request>> {
     };
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
-    let (Some("GET"), Some(target)) = (first.next(), first.next()) else {
+    let (Some(method @ ("GET" | "POST")), Some(target)) = (first.next(), first.next()) else {
         return Ok(None);
     };
+    let post = method == "POST";
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let headers = lines
         .filter_map(|line| line.split_once(':'))
         .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
         .collect();
     Ok(Some(Request {
+        post,
         path: path.to_owned(),
         query: query.to_owned(),
         headers,
@@ -175,6 +180,17 @@ fn answer(mut stream: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         );
     }
     let name = request.path.rsplit('/').next().unwrap_or("");
+    // A page of another site can post here and open a WebSocket, and says
+    // which it is.
+    let origin = header("origin").split_once("://").map(|(_, host)| host);
+    let ours = origin == Some(header("host"));
+    if request.post {
+        if !ours || name != "file" {
+            return reply(&mut stream, "403 Forbidden", "", b"");
+        }
+        let length = header("content-length").parse().unwrap_or(u64::MAX);
+        return file(stream, shared, &request.query, length);
+    }
     let number = u64::from_str_radix(name, 16).ok();
     const KEEP: &str = "Cache-Control: private, max-age=31536000, immutable\r\n";
     const FRESH: &str = "Cache-Control: no-cache\r\n";
@@ -199,15 +215,32 @@ fn answer(mut stream: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             None => reply(&mut stream, "404 Not Found", "", b""),
         };
     }
+    if request.path.contains("/saved/") {
+        let saved = number.and_then(|number| lock(&shared.saved).get(&number).cloned());
+        let Some((file, saved)) = saved.and_then(|s| Some((File::open(&s.path).ok()?, s))) else {
+            return reply(&mut stream, "404 Not Found", "", b"");
+        };
+        // As long as it was said to be, should the program write it now.
+        let length = file.metadata()?.len();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename*=UTF-8''{}\r\nContent-Length: {}\r\n\
+             Cache-Control: no-store\r\nConnection: close\r\n\
+             X-Content-Type-Options: nosniff\r\n\r\n",
+            files::escape(&saved.name),
+            length
+        );
+        stream.write_all(head.as_bytes())?;
+        let _ = std::io::copy(&mut file.take(length), &mut stream)?;
+        return stream.shutdown(Shutdown::Write);
+    }
     let (kind, body): (&str, &str) = match name {
         "" => ("text/html", include_str!("page.html")),
         "tole.js" => ("text/javascript", include_str!("page.js")),
         "tole.css" => ("text/css", include_str!("page.css")),
         "ws" => {
-            // A page of another site can open a WebSocket here, and says so.
-            let origin = header("origin").split_once("://").map(|(_, host)| host);
             let key = header("sec-websocket-key");
-            if origin != Some(header("host")) || key.is_empty() {
+            if !ours || key.is_empty() {
                 return reply(&mut stream, "403 Forbidden", "", b"");
             }
             let accept = accept(key);
@@ -222,6 +255,70 @@ fn answer(mut stream: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     };
     let headers = format!("Content-Type: {kind}; charset=utf-8\r\n{FRESH}");
     reply(&mut stream, "200 OK", &headers, body.as_bytes())
+}
+
+/// Take the file a viewer chose, `length` long.
+fn file(
+    mut stream: TcpStream,
+    shared: &Arc<Shared>,
+    query: &str,
+    length: u64,
+) -> std::io::Result<()> {
+    let of = |name: &str| {
+        query
+            .split('&')
+            .filter_map(|part| part.split_once('='))
+            .find(|(had, _)| *had == name)
+            .map_or("", |(_, value)| value)
+    };
+    const SAID: &str = "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n";
+    let number: Option<u64> = of("n").parse().ok();
+    let asking = lock(&shared.asking).clone();
+    let Some(asking) = asking.filter(|asking| Some(asking.number) == number) else {
+        return reply(
+            &mut stream,
+            "409 Conflict",
+            SAID,
+            b"The program no longer asks for it.",
+        );
+    };
+    if length > files::FILE_MAX {
+        return reply(
+            &mut stream,
+            "413 Content Too Large",
+            SAID,
+            b"It is larger than 256 MB.",
+        );
+    }
+    let name = files::unescape(of("name"));
+    let taken = files::receive(
+        &shared.places.sent,
+        &name,
+        &asking.accept,
+        length,
+        &mut stream,
+    );
+    match taken {
+        Ok(Ok(path)) => {
+            let _ = shared.tell(Input::File(asking.number, path));
+            reply(&mut stream, "200 OK", SAID, b"")
+        }
+        Ok(Err(why)) => reply(
+            &mut stream,
+            "422 Unprocessable Content",
+            SAID,
+            why.as_bytes(),
+        ),
+        Err(error) => {
+            let why = format!("It could not be kept: {error}");
+            reply(
+                &mut stream,
+                "500 Internal Server Error",
+                SAID,
+                why.as_bytes(),
+            )
+        }
+    }
 }
 
 /// A viewer's connection, until it ends.
