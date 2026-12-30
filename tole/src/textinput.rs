@@ -1013,6 +1013,8 @@ impl Ui {
             if !line.shown.is_empty() && !color.is_transparent() {
                 ops.push(DrawOp::Text {
                     run: Rc::clone(&line.run),
+                    text: Rc::clone(&line.shown),
+                    weight: self.get(p.font).weight,
                     x: (left * scale).round(),
                     baseline: (y * scale + laid.ascent).round(),
                     color,

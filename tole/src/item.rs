@@ -21,6 +21,14 @@ pub struct ItemId {
     generation: u32,
 }
 
+impl ItemId {
+    /// The two numbers it is, for a hash that outlives the program's own.
+    #[cfg(feature = "web")]
+    pub(crate) fn parts(self) -> (u32, u32) {
+        (self.index, self.generation)
+    }
+}
+
 /// What every item has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Common {

@@ -1022,6 +1022,22 @@ On Ferrix, `cargo xtask test-compositor --boot tole-demo` boots an image
 whose desktop starts the controls demo in a window, and checks the
 screen shows it.
 
+### In a browser
+
+The same program, unchanged, is a web page when it is started with an
+address:
+
+```sh
+TOLE_WEB=8080 cargo run -p tole-examples -- counter --window
+```
+
+It prints the page's address, with a key in it, and serves its window
+there: words as text in the program's fonts, boxes as elements, paths as
+SVG, and the pointer, the keys and the clipboard sent back. `8080` is
+this machine only; `ADDRESS:PORT` listens elsewhere, and belongs behind a
+server that speaks TLS. `TOLE_WEB_KEY` sets the key. Whoever has it uses
+the program as whoever started it.
+
 Only what changed is drawn again: a frame is kept between draws, each
 item's drawing is compared with the last frame's, and the damaged parts
 alone are drawn and handed to the compositor. A test holds the kept

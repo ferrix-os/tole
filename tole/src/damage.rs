@@ -37,6 +37,9 @@ pub(crate) struct Scene {
     pub(crate) ops: Vec<DrawOp>,
     /// Each item's part.
     entries: Vec<Entry>,
+    /// Whose the operations are from each place on, in order: what a page
+    /// keeps its elements by ([`crate::web`]).
+    pub(crate) owners: Vec<(usize, ItemId)>,
     /// The cuts in force while building, innermost last.
     pub(crate) clips: Vec<Rect>,
     /// The opacity groups open while building.

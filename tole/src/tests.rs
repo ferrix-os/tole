@@ -397,6 +397,12 @@ fn text_is_placed_elided_and_cut() {
     c.width.set(&mut ui, 60.0);
     c.height.set(&mut ui, 24.0);
     t.elide.set(&mut ui, Elide::Right);
+    let shown = match ui.scene().first() {
+        Some(DrawOp::Text { text, .. }) => Rc::clone(text),
+        other => panic!("{other:?}"),
+    };
+    let kept = shown.strip_suffix('…').expect("cut");
+    assert!("A label that is far too long to fit".starts_with(kept) && !kept.is_empty());
     let ops = ui.scene();
     let [
         DrawOp::Text {

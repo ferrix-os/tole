@@ -15,6 +15,9 @@
 //! selection, and a paste reads the selection's text, or takes the
 //! window's own copy while that is still the selection. Without it the
 //! `Ui` keeps copies to itself.
+//!
+//! With `TOLE_WEB=ADDRESS:PORT` in the environment there is no desktop: the
+//! window is a page a browser opens (`docs/UI-FRAMEWORK.md` §4.14).
 
 use std::time::Duration;
 
@@ -159,6 +162,8 @@ pub struct Window {
     starting: Option<(crate::gpu::Pending, crate::gpu::present::Feedback)>,
     /// Events read before the program asked, given with the next dispatch.
     deferred: Vec<Event>,
+    /// The page that shows it, when `TOLE_WEB` asked for one.
+    web: Option<crate::web::Web>,
 }
 
 /// The types text is offered and read as, best first.
@@ -381,6 +386,9 @@ impl Window {
         choice: crate::gpu::Choice,
     ) -> Result<Self, Error> {
         let mut window = Self::opened(root, options)?;
+        if window.web.is_some() {
+            return Ok(window);
+        }
         if let Some((pending, said, events)) = start_gpu(choice, &mut window.client) {
             window.starting = Some((pending, said));
             window.deferred = events;
@@ -388,9 +396,19 @@ impl Window {
         Ok(window)
     }
 
-    /// The window, drawn on the CPU.
-    fn opened(root: Common, options: WindowOptions) -> Result<Self, Error> {
-        let mut client = Client::connect()?;
+    /// The window, drawn on the CPU, or shown by a page.
+    fn opened(root: Common, mut options: WindowOptions) -> Result<Self, Error> {
+        let (mut web, mut client) = match crate::web::asked() {
+            Some(at) => {
+                // The page is the window's whole frame.
+                options.resize_edges = false;
+                let (web, client) =
+                    crate::web::Web::open(&at, &options.title, options.size, options.background)
+                        .map_err(|error| Error::NoDisplay(error.to_string()))?;
+                (Some(web), client)
+            }
+            None => (None, Client::connect()?),
+        };
         let surface = match &options.layer {
             Some(layer) => client.layer_surface(layer)?,
             None => client.toplevel(&ToplevelOptions {
@@ -401,6 +419,9 @@ impl Window {
                 ..ToplevelOptions::default()
             })?,
         };
+        if let Some(web) = web.as_mut() {
+            web.shows(surface);
+        }
         let clipboard = if options.clipboard {
             Clipboard::bind(&mut client)
         } else {
@@ -412,6 +433,8 @@ impl Window {
             #[cfg(feature = "gpu")]
             starting: None,
             deferred: Vec::new(),
+            scale: if web.is_some() { crate::web::SCALE } else { 1 },
+            web,
             clipboard,
             client,
             surface,
@@ -419,7 +442,6 @@ impl Window {
             frame: None,
             options,
             size: None,
-            scale: 1,
             awaiting: false,
             pending: true,
             closed: false,
@@ -488,6 +510,9 @@ impl Window {
     /// device's name and how the frames reach the compositor.
     #[must_use]
     pub fn renderer(&self) -> String {
+        if self.web.is_some() {
+            return "web".to_owned();
+        }
         #[cfg(feature = "gpu")]
         if let Some(presenter) = &self.presenter {
             return presenter.describe();
@@ -514,6 +539,9 @@ impl Window {
         }
         if self.pending && !self.awaiting {
             self.draw(ui)?;
+        }
+        if let Some(web) = self.web.as_mut() {
+            web.send();
         }
         Ok(())
     }
@@ -548,9 +576,11 @@ impl Window {
         ui: &mut Ui,
         timeout: Option<Duration>,
     ) -> Result<Vec<Event>, Error> {
-        // While anything animates, wake at least once a frame.
+        // While anything animates, wake at least once a frame; where nobody
+        // looks, often enough that what follows an animation does.
         let timeout = if ui.animating() {
-            let frame = Duration::from_millis(8);
+            let watched = self.web.as_ref().is_none_or(crate::web::Web::watched);
+            let frame = Duration::from_millis(if watched { 8 } else { 250 });
             Some(timeout.map_or(frame, |t| t.min(frame)))
         } else {
             timeout
@@ -589,6 +619,12 @@ impl Window {
         let mut events = Vec::new();
         events.append(&mut self.deferred);
         events.extend(self.client.dispatch(timeout)?);
+        if let Some(web) = self.web.as_mut() {
+            events.extend(web.events(&mut self.client));
+            if ui.scale() != self.scale as f32 {
+                ui.set_scale(self.scale as f32);
+            }
+        }
         #[cfg(feature = "gpu")]
         self.adopt_gpu();
         ui.tick(self.opened.elapsed().as_secs_f64() * 1000.0);
@@ -610,6 +646,7 @@ impl Window {
                     self.root.height.set(ui, h as f32);
                     self.pending = true;
                 }
+                Event::Scale { surface, .. } if surface == self.surface && self.web.is_some() => {}
                 Event::Scale { surface, scale } if surface == self.surface => {
                     self.scale = scale.max(1);
                     ui.set_scale(self.scale as f32);
@@ -663,6 +700,9 @@ impl Window {
             ui.paste(&text);
         }
         if let Some(cursor) = ui.take_cursor() {
+            if let Some(web) = self.web.as_mut() {
+                web.cursor(cursor);
+            }
             self.client.set_cursor(match cursor {
                 crate::Cursor::Default => CursorShape::Default,
                 crate::Cursor::Pointer => CursorShape::Pointer,
@@ -677,6 +717,9 @@ impl Window {
         }
         if self.pending && !self.awaiting {
             self.draw(ui)?;
+        }
+        if let Some(web) = self.web.as_mut() {
+            web.send();
         }
         Ok(rest)
     }
@@ -843,6 +886,17 @@ impl Window {
         let Some(size) = self.size else {
             return Ok(());
         };
+        if let Some(web) = self.web.as_mut() {
+            // Left pending until someone is ready for it.
+            if web.ready() {
+                web.draw(ui, size);
+                let _ = ui.take_changed();
+                self.pending = false;
+                self.stats.frames += 1;
+                self.stats.at = Some(std::time::Instant::now());
+            }
+            return Ok(());
+        }
         #[cfg(feature = "gpu")]
         if let Some(presenter) = self.presenter.as_mut() {
             let drawn = presenter.draw(

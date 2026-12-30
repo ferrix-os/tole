@@ -97,6 +97,10 @@ pub enum DrawOp {
     Text {
         /// The glyphs.
         run: Rc<Run>,
+        /// The text they show, its `…` included when it was cut.
+        text: Rc<str>,
+        /// The weight asked for.
+        weight: u16,
         /// The pen's start.
         x: f32,
         /// The baseline.
@@ -175,6 +179,7 @@ pub fn play(ops: &[DrawOp], renderer: &mut dyn Renderer) {
                 x,
                 baseline,
                 color,
+                ..
             } => renderer.text(run, *x, *baseline, *color),
             DrawOp::Path {
                 path,
@@ -237,11 +242,13 @@ impl Ui {
             self.get(common.height),
         );
         let grouped = opacity < 1.0;
+        scene.owners.push((scene.ops.len(), item));
         if grouped {
             scene.ops.push(DrawOp::PushOpacity(opacity));
             scene.opacity.push(opacity);
         }
         let start = scene.ops.len();
+        scene.owners.push((start, item));
         let ops = &mut scene.ops;
         match self.kind(item) {
             Some(Kind::Rectangle(props)) => {
@@ -314,11 +321,11 @@ impl Ui {
         }
         let font = self.get(props.font);
         let scale = self.scale();
-        let run = match self.get(props.elide) {
+        let (run, text) = match self.get(props.elide) {
             Elide::Right if place.w > 0.0 => {
                 self.text.run_within(&font, scale, &text, place.w * scale)
             }
-            _ => self.text.run(&font, scale, &text),
+            _ => (self.text.run(&font, scale, &text), text),
         };
         let width = run.width / scale;
         let x = match self.get(props.horizontal_alignment) {
@@ -334,6 +341,8 @@ impl Ui {
         };
         ops.push(DrawOp::Text {
             run,
+            text,
+            weight: font.weight,
             x: (x * scale).round(),
             baseline: baseline.round(),
             color,

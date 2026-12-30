@@ -1,0 +1,23 @@
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { text-rendering: geometricPrecision; font-synthesis: none; }
+#window {
+  position: absolute; left: 0; top: 0; overflow: clip;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#window * { position: absolute; box-sizing: border-box; pointer-events: none; }
+#window .t { line-height: normal; }
+#window .t span { white-space: pre; }
+#window svg { overflow: visible; width: 1px; height: 1px; }
+#window svg * { position: static; }
+#keys {
+  position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0;
+  opacity: 0; resize: none; font-size: 16px; pointer-events: none;
+}
+#lost {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  padding: 10px 16px; border-radius: 8px; background: #222; color: #fff;
+  font: 14px system-ui, sans-serif;
+}
+#lost[hidden] { display: none; }
+.probe { position: absolute; top: 0; visibility: hidden; line-height: normal; white-space: pre; }
+.probe i { display: inline-block; width: 0; height: 0; }

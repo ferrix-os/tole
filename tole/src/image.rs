@@ -7,9 +7,27 @@ use std::rc::Rc;
 
 /// A picture.
 #[derive(Clone)]
-pub struct Image(Rc<tiny_skia::Pixmap>);
+pub struct Image(Rc<Shared>);
+
+/// What a picture's copies share.
+struct Shared {
+    /// The pixels.
+    pixmap: tiny_skia::Pixmap,
+    /// What a page calls it, once asked.
+    #[cfg(feature = "web")]
+    name: std::cell::OnceCell<u64>,
+}
 
 impl Image {
+    /// The picture `pixmap` holds.
+    fn of(pixmap: tiny_skia::Pixmap) -> Self {
+        Image(Rc::new(Shared {
+            pixmap,
+            #[cfg(feature = "web")]
+            name: std::cell::OnceCell::new(),
+        }))
+    }
+
     /// A picture `width` by `height` of RGBA pixels, not premultiplied,
     /// a row after another; `None` when the size and the pixels disagree.
     #[must_use]
@@ -21,19 +39,30 @@ impl Image {
         for (out, &[r, g, b, a]) in pixmap.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
             *out = tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
         }
-        Some(Image(Rc::new(pixmap)))
+        Some(Image::of(pixmap))
     }
 
     /// Its width and height in pixels.
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
-        (self.0.width(), self.0.height())
+        (self.0.pixmap.width(), self.0.pixmap.height())
     }
 
     /// Its pixels.
     #[must_use]
     pub fn pixmap(&self) -> &tiny_skia::Pixmap {
-        &self.0
+        &self.0.pixmap
+    }
+
+    /// What a page calls it: a number its pixels give.
+    #[cfg(feature = "web")]
+    pub(crate) fn name(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        *self.0.name.get_or_init(|| {
+            let mut hash = std::hash::DefaultHasher::new();
+            (self.size(), self.0.pixmap.data()).hash(&mut hash);
+            hash.finish()
+        })
     }
 }
 
@@ -159,17 +188,17 @@ fn picture(path: &str, w: u32, h: u32, mode: i32) -> Option<(Image, crate::Rect)
             let pixmap = scaled(&decoded, tw as u32, th as u32, tw / iw, th / ih, 0.0, 0.0)?;
             let rect =
                 crate::Rect::new(((fw - tw) / 2.0).floor(), ((fh - th) / 2.0).floor(), tw, th);
-            Some((Image(Rc::new(pixmap)), rect))
+            Some((Image::of(pixmap), rect))
         }
         fill_mode::PRESERVE_ASPECT_CROP => {
             let s = (fw / iw).max(fh / ih);
             let (dx, dy) = ((fw - iw * s) / 2.0, (fh - ih * s) / 2.0);
             let pixmap = scaled(&decoded, w, h, s, s, dx, dy)?;
-            Some((Image(Rc::new(pixmap)), crate::Rect::new(0.0, 0.0, fw, fh)))
+            Some((Image::of(pixmap), crate::Rect::new(0.0, 0.0, fw, fh)))
         }
         _ => {
             let pixmap = scaled(&decoded, w, h, fw / iw, fh / ih, 0.0, 0.0)?;
-            Some((Image(Rc::new(pixmap)), crate::Rect::new(0.0, 0.0, fw, fh)))
+            Some((Image::of(pixmap), crate::Rect::new(0.0, 0.0, fw, fh)))
         }
     }
 }

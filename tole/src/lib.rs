@@ -43,6 +43,8 @@ mod textinput;
 mod ui;
 mod value;
 mod view;
+#[cfg(feature = "web")]
+mod web;
 #[cfg(feature = "wayland")]
 pub mod window;
 

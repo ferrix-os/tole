@@ -43,6 +43,9 @@ impl Key {
     }
 }
 
+/// A run cut with `…`, and the text it shows.
+type Cut = (Rc<Run>, Rc<str>);
+
 /// Fonts and what was shaped with them.
 pub(crate) struct TextEngine {
     /// Every face found.
@@ -55,7 +58,7 @@ pub(crate) struct TextEngine {
     /// a table's long lines are cut on every frame they are drawn, and
     /// shaping each again cost the lode viewer's scrolled frames most of
     /// their time.
-    elided: HashMap<(Key, Rc<str>, u32), Rc<Run>>,
+    elided: HashMap<(Key, Rc<str>, u32), Cut>,
 }
 
 impl std::fmt::Debug for TextEngine {
@@ -117,23 +120,24 @@ impl TextEngine {
         run
     }
 
-    /// The same, cut with `…` to `max` buffer pixels when wider.
+    /// The same, cut with `…` to `max` buffer pixels when wider, and the
+    /// text it shows then.
     pub(crate) fn run_within(
         &mut self,
         font: &Font,
         scale: f32,
         text: &Rc<str>,
         max: f32,
-    ) -> Rc<Run> {
+    ) -> (Rc<Run>, Rc<str>) {
         let run = self.run(font, scale, text);
         if run.width <= max {
-            return run;
+            return (run, Rc::clone(text));
         }
         let key = Key::of(font, scale);
         let max = max.max(1.0);
         let cache_key = (key, Rc::clone(text), max.to_bits());
-        if let Some(run) = self.elided.get(&cache_key) {
-            return Rc::clone(run);
+        if let Some((run, shown)) = self.elided.get(&cache_key) {
+            return (Rc::clone(run), Rc::clone(shown));
         }
         if self.elided.len() >= RUNS_MAX {
             self.elided.clear();
@@ -143,8 +147,16 @@ impl TextEngine {
             self.fonts
                 .shape_ellipsized(&resolved, text, max, Ellipsize::End),
         );
-        let _ = self.elided.insert(cache_key, Rc::clone(&run));
-        run
+        // The cut's glyphs all say where it is: `…`, or `...` in a font
+        // without one.
+        let at = run.glyphs.last().map_or(0, |glyph| glyph.cluster);
+        let dots = run.glyphs.iter().filter(|glyph| glyph.cluster == at);
+        let cut = if dots.count() == 3 { "..." } else { "…" };
+        let shown: Rc<str> = Rc::from(format!("{}{cut}", text.get(..at).unwrap_or("")));
+        let _ = self
+            .elided
+            .insert(cache_key, (Rc::clone(&run), Rc::clone(&shown)));
+        (run, shown)
     }
 
     /// `font`'s ascent and descent at `scale`, in buffer pixels.

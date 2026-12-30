@@ -399,9 +399,9 @@ impl Painter<'_> {
         }
         let s = self.scale;
         let text: Rc<str> = Rc::from(text);
-        let run = match max {
+        let (run, text) = match max {
             Some(max) => self.text.run_within(font, s, &text, max * s),
-            None => self.text.run(font, s, &text),
+            None => (self.text.run(font, s, &text), text),
         };
         let width = run.width / s;
         if color.is_transparent() {
@@ -411,6 +411,8 @@ impl Painter<'_> {
         let baseline = top + (height * s - (run.ascent + run.descent)) / 2.0 + run.ascent;
         self.ops.push(DrawOp::Text {
             run,
+            text,
+            weight: font.weight,
             x: ((self.origin.0 + x) * s).round(),
             baseline: baseline.round(),
             color,
@@ -428,9 +430,12 @@ impl Painter<'_> {
         if text.is_empty() || color.is_transparent() {
             return;
         }
-        let run = self.text.run(font, self.scale, &Rc::from(text));
+        let text: Rc<str> = Rc::from(text);
+        let run = self.text.run(font, self.scale, &text);
         self.ops.push(DrawOp::Text {
             run,
+            text,
+            weight: font.weight,
             x: ((self.origin.0 + x) * self.scale).round(),
             baseline: ((self.origin.1 + baseline) * self.scale).round(),
             color,
